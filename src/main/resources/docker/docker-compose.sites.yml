@@ -1,0 +1,72 @@
+# =====================================================================
+# Active/Active demo: PostgreSQL + two site instances (SITE_A, SITE_B).
+#
+# Run from this directory (src/main/resources/docker):
+#   docker compose -f docker-compose.sites.yml up --build
+#
+# Only the site flagged is_active=true in njm_qrtz_sites runs the scheduler
+# and fires HelloJob. Fail over live with:
+#   docker exec quartz-postgres-sites psql -U postgres -d quartz_demo -c \
+#     "UPDATE njm_qrtz_sites SET is_active=false WHERE site_name='SITE_A'; \
+#      UPDATE njm_qrtz_sites SET is_active=true  WHERE site_name='SITE_B';"
+# =====================================================================
+name: njm-aa-sites
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: quartz-postgres-sites
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: quartz_demo
+    ports:
+      - "5433:5432"
+    volumes:
+      - sites_pg_data:/var/lib/postgresql/data
+      # db/*.sql run in filename order on first init: quartz schema,
+      # then the njm_qrtz_sites control table, then the SITE_A/SITE_B seed.
+      - ../db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d quartz_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  app-site-a:
+    build:
+      context: ../../../..           # project root (where pom.xml lives)
+      dockerfile: src/main/resources/docker/Dockerfile
+      args:
+        SITE_PROFILE: siteA
+        JAR_NAME: siteA
+    container_name: njm-app-site-a
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Reach Postgres over the compose network (not localhost).
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quartz_demo
+    ports:
+      - "8081:8080"                  # actuator: http://localhost:8081/actuator/health
+
+  app-site-b:
+    build:
+      context: ../../../..
+      dockerfile: src/main/resources/docker/Dockerfile
+      args:
+        SITE_PROFILE: siteB
+        JAR_NAME: siteB
+    container_name: njm-app-site-b
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quartz_demo
+    ports:
+      - "8082:8080"
+
+volumes:
+  sites_pg_data:

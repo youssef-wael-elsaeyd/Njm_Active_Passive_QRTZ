@@ -9,3 +9,8 @@ CREATE TABLE njm_qrtz_sites
     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Split-brain guard: at most one active site at a time. A bad UPDATE that would
+-- leave two sites active is rejected by this partial unique index.
+CREATE UNIQUE INDEX ux_njm_qrtz_sites_one_active
+    ON njm_qrtz_sites (is_active) WHERE is_active = TRUE;
